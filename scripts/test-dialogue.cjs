@@ -52,3 +52,19 @@ test("free model, group continuity, legacy fallback cleanup and failure isolatio
     assert.equal(JSON.stringify([...mem]), before);
   } finally { global.fetch = oldFetch; }
 });
+
+test("the website button opens the official site without changing merchant registration", async () => {
+  const oldFetch = global.fetch;
+  const bot = createBot({ BOT_TOKEN: "test" });
+  let text;
+  global.fetch = async (url, options) => {
+    assert.match(url, /\/sendMessage$/);
+    text = JSON.parse(options.body).text;
+    return Response.json({ok: true});
+  };
+  try {
+    await bot.handle(update(10, 2, "附近吃什么", "private"));
+    assert.match(text, /<a href="https:\/\/youxuanfood\.com\/">官网首页<\/a>/);
+    assert.match(text, /<a href="https:\/\/youxuanfood\.com\/merchant\.html">商户注册<\/a>/);
+  } finally { global.fetch = oldFetch; }
+});

@@ -7,9 +7,6 @@ const obsoleteReply = (value) => /^我在[，,\s]*接着说[。！!\s]*$/.test(S
 
 function createBot(env,state={}) {
 const TOKEN = env.BOT_TOKEN || "";
-const MINI_BOT = "globalyouxuancanyinbot";
-const MINI_APP = "https://t.me/" + MINI_BOT + "?startapp=home&mode=fullscreen";
-const HOME = MINI_APP;
 const JOIN = "https://youxuanfood.com/merchant.html";
 const OFFICIAL_SITE = "https://youxuanfood.com/";
 const CHAT_PRIMARY = env.CHAT_API_PRIMARY || FREE_CHAT;
@@ -81,7 +78,7 @@ function cleanReply(s) {
 }
 
 function foodLinksHtml() {
-  return `\n\n<a href="${HOME}">官网首页</a> ｜ <a href="${JOIN}">商户注册</a>`;
+  return `\n\n<a href="${OFFICIAL_SITE}">官网首页</a> ｜ <a href="${JOIN}">商户注册</a>`;
 }
 
 const FOOD_RE = /吃|饿|饭|菜|外卖|点餐|下单|餐厅|饭店|餐馆|美食|火锅|烧烤|奶茶|咖啡|早餐|午餐|晚餐|宵夜|夜宵|好吃|麻辣|香锅|酸菜鱼|披萨|汉堡|面条|米饭|甜品|饮料|饮品|菜单|菜品|食材|做法|烹饪|口味|附近.*(吃|餐|店)|商家.*(餐|外卖|食品)|餐饮/;
@@ -112,7 +109,7 @@ function foodQuickReply(text) {
     return "你是餐饮商家的话，直接点“商户注册”打开正式网页，按页面填写邮箱、验证码和门店资料就可以。";
   }
   if (/附近.*(商家|餐厅|饭店|美食|吃)|找.*附近|离我近/.test(t)) {
-    return "点“官网首页”打开全球优选，小程序里可以查看商家和菜品。";
+    return "点“官网首页”打开全球优选，就能查看商家和菜品。";
   }
   if (/菜单|菜品|点餐|下单|外卖/.test(t)) {
     return "可以，点“官网首页”直接看菜品和商家。";
