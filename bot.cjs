@@ -1,3 +1,10 @@
+const FREE_CHAT = "https://ai-gateway.kilo.ai/api/v1/chat/completions";
+const FREE_MODELS = ["nvidia/nemotron-3.5-lightning:free"];
+const MODEL_TIMEOUT = 18000;
+const MODEL_BUDGET = 24000;
+const freeCooldown = new Map();
+const obsoleteReply = (value) => /^我在[，,\s]*接着说[。！!\s]*$/.test(String(value || "").trim());
+
 function createBot(env,state={}) {
 const TOKEN = env.BOT_TOKEN || "";
 const MINI_BOT = "globalyouxuancanyinbot";
@@ -5,8 +12,8 @@ const MINI_APP = "https://t.me/" + MINI_BOT + "?startapp=home&mode=fullscreen";
 const HOME = MINI_APP;
 const JOIN = "https://youxuanfood.com/merchant.html";
 const OFFICIAL_SITE = "https://youxuanfood.com/";
-const CHAT_PRIMARY = env.CHAT_API_PRIMARY || "https://im520-live-relay.onrender.com/role-chat";
-const CHAT_FALLBACK = env.CHAT_API_FALLBACK || "https://afzcohtnljnmucrkgcaz.supabase.co/functions/v1/role-chat-fast";
+const CHAT_PRIMARY = env.CHAT_API_PRIMARY || FREE_CHAT;
+const CHAT_FALLBACK = env.CHAT_API_FALLBACK || "";
 
 const mem = state.mem || new Map();
 const learned = state.learned || new Map();
@@ -85,13 +92,6 @@ function isFood(text) {
   return FOOD_RE.test(String(text || ""));
 }
 
-function pick(list, seed = "") {
-  const s = String(seed || "");
-  let n = 0;
-  for (let i = 0; i < s.length; i++) n = (n + s.charCodeAt(i) * (i + 3)) >>> 0;
-  return list[n % list.length];
-}
-
 function officialSiteReply(text) {
   const t = String(text || "").trim().replace(/[？?。！!，,\s]+/g, "");
   if (/^(官网|官网地址|官网网址|网站|网站地址|官方网址|官方地址|官方网页)$/.test(t)) {
@@ -99,42 +99,6 @@ function officialSiteReply(text) {
   }
   if (/(全球优选|优选).*(官网|官网地址|官网网址|网站|网址|官方网址|官方地址)|(?:官网|官网地址|官网网址|网站|网址|官方网址|官方地址).*(全球优选|优选)/.test(t)) {
     return "全球优选官网：" + OFFICIAL_SITE;
-  }
-  return "";
-}
-
-function quickChat(text) {
-  const t = String(text || "").trim();
-  if (!t || t.length > 24) return "";
-  if (/^(你好|哈喽|嗨|hi|hello|在吗|在不在)[呀啊嘛吗~～！!。]*$/i.test(t)) {
-    return pick(["在呀，你说😊", "在呢，今天想聊什么？", "我在，直接说就行～"], t);
-  }
-  if (/^(早|早安|早上好)[呀啊~～！!。]*$/.test(t)) {
-    return pick(["早呀～今天起得挺早😊", "早安，睡醒了吗？", "早～今天准备干嘛？"], t);
-  }
-  if (/^(晚安|睡了|睡觉了|我要睡了)[呀啊~～！!。]*$/.test(t)) {
-    return pick(["晚安，别再刷手机啦🥺", "去睡吧，明天醒了再找我。", "好，盖好被子，晚安～"], t);
-  }
-  if (/^(无聊|好无聊|没意思)[呀啊~～！!。]*$/.test(t)) {
-    return pick(["那我陪你聊，想聊人、感情，还是今天发生的事？", "无聊就来找我呀。你现在最想干嘛？", "行，我陪你。先说一件你最近最烦或者最好笑的事。"], t);
-  }
-  if (/^(累|好累|累死了|烦|好烦|烦死了)[呀啊~～！!。]*$/.test(t)) {
-    return pick(["听着就累。今天哪件事最折腾你？", "那先别硬撑，跟我吐槽两句。", "我听着呢，是工作烦还是人更烦？"], t);
-  }
-  if (/^(想你了|想你|抱抱|抱一下|亲亲|亲一下)[呀啊~～！!。]*$/.test(t)) {
-    return pick(["过来，先抱一下🥺", "嗯，我接住了。今天怎么突然这么黏？", "可以呀，靠近一点。"], t);
-  }
-  if (/成人聊天|成人话题|暧昧聊天|两性话题|亲密话题/.test(t)) {
-    return "可以。只要都是成年人，感情、暧昧、亲密关系、身体感受和性健康都能正常聊，你直接说想聊哪一块。";
-  }
-  if (/^(开心|好开心|高兴|太好了)[呀啊~～！!。]*$/.test(t)) {
-    return pick(["听出来了😊发生什么好事了？", "那必须说来听听，我也沾点喜气。", "不错呀～什么事让你这么开心？"], t);
-  }
-  if (/^(难受|伤心|不开心|想哭)[呀啊~～！!。]*$/.test(t)) {
-    return pick(["你说吧，我听着。先从最难受的那一下说。", "别憋着，发生什么了？", "嗯，我在。是谁还是哪件事让你这么难受？"], t);
-  }
-  if (/^(谢谢|谢了|多谢)[呀啊~～！!。]*$/.test(t)) {
-    return pick(["跟我还客气什么😊", "没事呀，需要就叫我。", "好啦，不用谢～"], t);
   }
   return "";
 }
@@ -400,48 +364,86 @@ async function tg(method, payload) {
   return j;
 }
 
-function delay(ms) {
-  return new Promise((resolve) => setTimeout(resolve, ms));
+class ChatFailure extends Error {
+  constructor(kind, status, retryAt) {
+    super(kind);
+    this.kind = kind;
+    this.status = status;
+    this.retryAt = retryAt;
+  }
 }
 
-async function askOne(url, messages, delayMs, state) {
-  if (delayMs) await delay(delayMs);
-  if (state.done) throw new Error("already_resolved");
-  const { ctrl, done } = withTimeout(5200);
-  state.controllers.add(ctrl);
+async function askOne({url, model}, messages, timeout) {
+  const { ctrl, done } = withTimeout(timeout);
   try {
+    const body = model
+      ? { model, messages, stream: false, max_tokens: 384, reasoning: { enabled: false } }
+      : { messages };
     const r = await fetch(url, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ messages }),
+      body: JSON.stringify(body),
+      redirect: "manual",
       signal: ctrl.signal,
     });
-    if (!r.ok) throw new Error(`chat_http_${r.status}`);
-    const j = await r.json();
-    const text = cleanReply(j?.text || "");
-    if (!text) throw new Error("empty_reply");
-    if (!state.done) {
-      state.done = true;
-      for (const other of state.controllers) if (other !== ctrl) other.abort();
+    if (!r.ok) {
+      const retry = r.headers.get("Retry-After");
+      const expiry = retry && /^\d+$/.test(retry) ? Date.now() + Number(retry) * 1000 : Date.parse(retry || "");
+      await r.body?.cancel().catch(() => {});
+      const kind = r.status === 429 ? "rate_limit" : [401, 403].includes(r.status) ? "authorization" : "upstream";
+      throw new ChatFailure(kind, r.status, expiry);
     }
+    const j = await r.json().catch(() => {
+      throw new ChatFailure(ctrl.signal.aborted ? "timeout" : "invalid_response");
+    });
+    const content = model ? j?.choices?.[0]?.message?.content : j?.text;
+    const text = typeof content === "string" ? cleanReply(content) : "";
+    if (!text || obsoleteReply(text)) throw new ChatFailure("empty_response");
     return text;
+  } catch (err) {
+    if (err instanceof ChatFailure) throw err;
+    throw new ChatFailure(ctrl.signal.aborted ? "timeout" : "network");
   } finally {
-    state.controllers.delete(ctrl);
     done();
   }
 }
 
 async function ask(messages) {
-  const endpoints = [...new Set([CHAT_PRIMARY, CHAT_FALLBACK].filter(Boolean))];
-  if (!endpoints.length) return "";
-  const state = { done: false, controllers: new Set() };
-  try {
-    return await Promise.any(endpoints.map((url, i) => askOne(url, messages, i ? 700 : 0, state)));
-  } catch {
-    state.done = true;
-    for (const ctrl of state.controllers) ctrl.abort();
-    return "";
+  const routes = [...new Set([CHAT_PRIMARY, CHAT_FALLBACK].filter(Boolean))]
+    .flatMap(url => url === FREE_CHAT ? FREE_MODELS.map(model => ({url, model})) : [{url}]);
+  const deadline = Date.now() + MODEL_BUDGET;
+  const failures = [];
+  for (const route of routes) {
+    const remaining = deadline - Date.now();
+    if (remaining < 1250) break;
+    if (route.model && (freeCooldown.get(route.url) || 0) > Date.now()) {
+      if (!failures.includes("rate_limit")) failures.push("rate_limit");
+      continue;
+    }
+    try {
+      return { text: await askOne(route, messages, Math.min(MODEL_TIMEOUT, remaining)) };
+    } catch (err) {
+      failures.push(err.kind);
+      if (route.model && err.status === 429) {
+        // All anonymous Kilo models share the same IP quota.
+        freeCooldown.set(route.url, Math.max(Date.now() + 60000, err.retryAt || 0));
+      }
+    }
   }
+  return { text: "", failures };
+}
+
+// Keep the old memory on disk. Don't replay the obsolete artificial replies
+// or the unmatched user turns that produced them.
+function usableHistory(history) {
+  const result = [];
+  for (let i = 0; i + 1 < history.length; i++) {
+    const a = history[i], b = history[i + 1];
+    if (a?.role !== "user" || b?.role !== "assistant") continue;
+    if (!obsoleteReply(b.content)) result.push(a, b);
+    i++;
+  }
+  return result;
 }
 
 async function sendText(chatId, text, { replyTo, food = false } = {}) {
@@ -455,15 +457,7 @@ async function sendText(chatId, text, { replyTo, food = false } = {}) {
   if (replyTo) payload.reply_to_message_id = replyTo;
 
   const sent = await tg("sendMessage", payload);
-  if (!sent?.ok) {
-    const fallback = {
-      chat_id: chatId,
-      text: body,
-      disable_web_page_preview: true,
-    };
-    if (replyTo) fallback.reply_to_message_id = replyTo;
-    return tg("sendMessage", fallback);
-  }
+  if (!sent?.ok) throw new Error("telegram_send_failed");
   return sent;
 }
 
@@ -497,7 +491,6 @@ async function handle(update) {
 
   if (text === "/start") {
     await sendText(chatId, "在呀。想聊天就直接说，想找吃的也可以告诉我。", { replyTo });
-    mem.delete(String(chatId) + ":" + String(msg.from?.id || "0"));
     return;
   }
 
@@ -509,21 +502,12 @@ async function handle(update) {
     }
   }
 
-  const fastChat = !food ? quickChat(actualText) : "";
-  if (fastChat) {
-    await sendText(chatId, fastChat, { replyTo });
-    return;
-  }
-
-  const uid = msg.from?.id || "0";
-  const key = String(chatId) + ":" + uid;
-  const mentioned = /@qqyousubot/i.test(text) || /^\/chat/.test(text);
-  const repliedBot = Boolean(msg.reply_to_message?.from?.is_bot);
-  const hist = (type === "private" || mentioned || repliedBot) ? (mem.get(key) || []) : [];
-
-  hist.push({ role: "user", content: actualText });
-  await tg("sendChatAction", { chat_id: chatId, action: "typing" }).catch(() => {});
-  learn(chatId, actualText);
+  const key = String(chatId) + ":" + (msg.from?.id || msg.sender_chat?.id || "0");
+  const memoryScope = type === "private" ? String(chatId) : key;
+  const hist = usableHistory(mem.get(key) || []);
+  const turn = { role: "user", content: actualText };
+  // Typing is best effort and must not delay the reply.
+  void tg("sendChatAction", { chat_id: chatId, action: "typing" }).catch(() => {});
 
   let reply = "";
   let fact = "";
@@ -536,21 +520,24 @@ async function handle(update) {
 
   if (!reply) {
     const messages = [
-      { role: "system", content: sys(chatId, food) + (fact ? "\n联网摘录（只可据此回答实时事实）：" + fact : "") },
+      { role: "system", content: sys(memoryScope, food) + (fact ? "\n联网摘录（只可据此回答实时事实）：" + fact : "") },
       ...hist.slice(-8),
+      turn,
     ];
-    reply = await ask(messages);
+    const outcome = await ask(messages);
+    reply = outcome.text;
+    if (!reply && !fact) {
+      await sendText(chatId, "这次没能回复，请稍后再试。", { replyTo });
+      return { status: "model_unavailable", failures: outcome.failures };
+    }
   }
 
-  if (!reply) {
-    reply = fact || "我在，接着说。";
-  }
-
-  hist.push({ role: "assistant", content: reply });
-  mem.set(key, hist.slice(-10));
-  trimMap(mem);
-
+  reply ||= fact;
   await sendText(chatId, reply, { replyTo, food });
+  learn(memoryScope, actualText);
+  mem.set(key, [...hist, turn, { role: "assistant", content: reply }].slice(-10));
+  trimMap(mem);
+  return { status: "answered" };
 }
 
 

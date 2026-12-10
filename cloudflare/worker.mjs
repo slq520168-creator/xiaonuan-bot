@@ -58,6 +58,7 @@ async function setupTelegram(request,env){
 export class BotChat extends DurableObject {
  constructor(ctx,env){
   super(ctx,env);
+  this.tail=Promise.resolve();
   this.ready=ctx.blockConcurrencyWhile(async()=>{
    const stored=await ctx.storage.list({prefix:'state:'}),mem=new Map(),learned=new Map();
    for(const [key,value]of stored){if(key.startsWith('state:mem:'))mem.set(key.slice(10),value);else if(key.startsWith('state:learned:'))learned.set(key.slice(14),value)}
@@ -68,16 +69,22 @@ export class BotChat extends DurableObject {
   await this.ready;
   let update;
   try{update=await request.json()}catch{return json({error:'Invalid JSON'},400)}
+  const pending=this.tail.then(()=>this.processUpdate(update));
+  this.tail=pending.catch(()=>{});
+  this.ctx.waitUntil(this.tail);
+  return pending;
+ }
+ async processUpdate(update){
   const id=String(update.update_id??'');
   if(id&&await this.ctx.storage.get('done:'+id))return json({ok:true,duplicate:true});
-  await this.bot.handle(update);
+  const outcome=await this.bot.handle(update);
   const before=await this.ctx.storage.list({prefix:'state:'}),next=new Map();
   for(const [key,value]of this.bot.mem)next.set('state:mem:'+key,value);
   for(const [key,value]of this.bot.learned)next.set('state:learned:'+key,value);
   for(const [key,value]of next)if(JSON.stringify(before.get(key))!==JSON.stringify(value))await this.ctx.storage.put(key,value);
   for(const key of before.keys())if(!next.has(key))await this.ctx.storage.delete(key);
   if(id){await this.ctx.storage.put('done:'+id,Date.now());const done=await this.ctx.storage.list({prefix:'done:'});for(const [key,time]of done)if(Date.now()-time>86400000)await this.ctx.storage.delete(key)}
-  return json({ok:true});
+  return json({ok:true,...(outcome?.status==='model_unavailable'?{reply:'unavailable',causes:outcome.failures}:{})});
  }
 }
 export default {
