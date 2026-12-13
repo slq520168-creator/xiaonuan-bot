@@ -27,16 +27,14 @@ async function ensureTelegram(request,env,{force=false}={}){
  if(!env.BOT_TOKEN)return {ok:false,configured:false,error:'BOT_TOKEN not configured'};
  const webhook=baseUrl(env,request)+'/webhook';
  try{
-  const [infoBefore,me]=await Promise.all([
-   telegram(env,'getWebhookInfo',{}).catch(()=>({result:{}})),
-   telegram(env,'getMe',{}).catch(()=>({result:{}}))
-  ]);
+  const infoBefore=await telegram(env,'getWebhookInfo',{});
+  const me=request?await telegram(env,'getMe',{}).catch(()=>({result:{}})):null;
   const current=String(infoBefore?.result?.url||'');
   if(force||current!==webhook){
    const secret=await webhookSecret(env);
    await telegram(env,'setWebhook',{url:webhook,secret_token:secret,drop_pending_updates:false,allowed_updates:['message','edited_message']});
   }
-  const info=await telegram(env,'getWebhookInfo',{});
+  const info=force||current!==webhook?await telegram(env,'getWebhookInfo',{}):infoBefore;
   const result=info?.result||{},bot=me?.result||{};
   return {
    ok:String(result.url||'')===webhook,

@@ -9,7 +9,7 @@
   },
   "triggers": {
     "crons": [
-      "* * * * *"
+      "17 * * * *"
     ]
   },
   "durable_objects": {
